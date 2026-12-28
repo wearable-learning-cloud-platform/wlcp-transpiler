@@ -119,6 +119,11 @@ public class TranspilerHelpers {
 		return evaluate(returnString);
 	}
 	
+	/** Makes text safe to put between double quotes. Unlike ReplaceEscapeSequences, leaves $eval() alone. */
+	public static String EscapeStringLiteral(String input) {
+		return input.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r");
+	}
+	
 	private static String evaluate(String input) {
 		String[] evals = StringUtils.substringsBetween(input, "$eval(", ")");
 		if(evals != null ) {

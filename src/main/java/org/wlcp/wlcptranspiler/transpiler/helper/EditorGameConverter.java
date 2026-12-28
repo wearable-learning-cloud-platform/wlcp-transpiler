@@ -1,0 +1,277 @@
+package org.wlcp.wlcptranspiler.transpiler.helper;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.wlcp.wlcptranspiler.dto.EditorGameDto;
+import org.wlcp.wlcptranspiler.dto.GameDto;
+import org.wlcp.wlcptranspiler.dto.GameDto.Connection;
+import org.wlcp.wlcptranspiler.dto.GameDto.GlobalVariable;
+import org.wlcp.wlcptranspiler.dto.GameDto.GlobalVariableInput;
+import org.wlcp.wlcptranspiler.dto.GameDto.GlobalVariableInputModifier;
+import org.wlcp.wlcptranspiler.dto.GameDto.GlobalVariableOutput;
+import org.wlcp.wlcptranspiler.dto.GameDto.GlobalVariableOutputModifier;
+import org.wlcp.wlcptranspiler.dto.GameDto.KeyboardInput;
+import org.wlcp.wlcptranspiler.dto.GameDto.OutputState;
+import org.wlcp.wlcptranspiler.dto.GameDto.PictureOutput;
+import org.wlcp.wlcptranspiler.dto.GameDto.Randoms;
+import org.wlcp.wlcptranspiler.dto.GameDto.SequenceButtonPress;
+import org.wlcp.wlcptranspiler.dto.GameDto.SingleButtonPress;
+import org.wlcp.wlcptranspiler.dto.GameDto.SoundOutput;
+import org.wlcp.wlcptranspiler.dto.GameDto.StartState;
+import org.wlcp.wlcptranspiler.dto.GameDto.State;
+import org.wlcp.wlcptranspiler.dto.GameDto.StateType;
+import org.wlcp.wlcptranspiler.dto.GameDto.TimerDuration;
+import org.wlcp.wlcptranspiler.dto.GameDto.Transition;
+import org.wlcp.wlcptranspiler.dto.GameDto.VideoOutput;
+
+/**
+ * Turns a game from the new editor into the GameDto the transpiler works on.
+ * Scopes with nothing set are left out, as the old editor did, since the
+ * transpiler takes a scope being there to mean it is used.
+ */
+public final class EditorGameConverter {
+
+	private static final Pattern SCOPE = Pattern.compile("team-(\\d+)(?:-player-(\\d+))?");
+
+	private static final String[] DEFAULT_BUTTON_LABELS = { "Red Button", "Green Button", "Blue Button", "Black Button" };
+
+	private EditorGameConverter() {
+	}
+
+	public static GameDto convert(EditorGameDto editorGame) {
+		GameDto game = new GameDto();
+		game.gameId = editorGame.id();
+		game.teamCount = editorGame.teamCount();
+		game.playersPerTeam = editorGame.playerCount();
+		game.states = new ArrayList<>();
+		game.connections = new ArrayList<>();
+		game.transitions = new ArrayList<>();
+
+		//The transpiler finds states by reference, so connections have to share these
+		Map<String, State> states = new HashMap<>();
+		for(EditorGameDto.State editorState : editorGame.diagram().states()) {
+			State state = editorState instanceof EditorGameDto.Start start ? startState(start) : outputState((EditorGameDto.Output) editorState);
+			game.states.add(state);
+			states.put(state.stateId, state);
+		}
+
+		Map<String, String[]> buttonLabels = buttonLabels(editorGame.diagram().connections());
+		for(EditorGameDto.Connection editorConnection : editorGame.diagram().connections()) {
+			Connection connection = new Connection();
+			connection.connectionId = editorConnection.id();
+			connection.connectionFrom = states.get(editorConnection.source());
+			connection.connectionTo = states.get(editorConnection.target());
+			game.connections.add(connection);
+			if(editorConnection.transition() != null) {
+				connection.transition = transition(editorConnection, buttonLabels);
+				connection.transition.connection = connection;
+				game.transitions.add(connection.transition);
+			}
+		}
+		return game;
+	}
+
+	private static StartState startState(EditorGameDto.Start start) {
+		StartState state = new StartState();
+		state.stateId = start.id();
+		state.stateType = StateType.START_STATE;
+		state.globalVariables = new ArrayList<>();
+		for(EditorGameDto.GlobalVariable editorVariable : start.globalVariables()) {
+			GlobalVariable variable = new GlobalVariable();
+			variable.name = editorVariable.name();
+			variable.type = editorVariable.type().toUpperCase(Locale.ROOT);
+			variable.defaultValue = defaultValue(variable.type, editorVariable.defaultValue());
+			state.globalVariables.add(variable);
+		}
+		return state;
+	}
+
+	/** Numbers and booleans are written as they are, so they can't be blank. */
+	private static String defaultValue(String type, String value) {
+		if(type.equals("STRING")) {
+			return value == null ? "" : TranspilerHelpers.EscapeStringLiteral(value);
+		}
+		if(!hasText(value)) {
+			return type.equals("NUMBER") ? "0" : "false";
+		}
+		return value;
+	}
+
+	private static OutputState outputState(EditorGameDto.Output output) {
+		OutputState state = new OutputState();
+		state.stateId = output.id();
+		state.stateType = StateType.OUTPUT_STATE;
+		state.description = output.label();
+		state.displayText = new HashMap<>();
+		state.pictureOutputs = new HashMap<>();
+		state.soundOutputs = new HashMap<>();
+		state.videoOutputs = new HashMap<>();
+		state.globalVariables = new HashMap<>();
+		output.outputs().forEach((editorScope, settings) -> {
+			String scope = scope(editorScope);
+			if(settings.displayText() != null && !settings.displayText().isEmpty()) {
+				state.displayText.put(scope, settings.displayText());
+			}
+			if(settings.displayPhoto() != null && hasText(settings.displayPhoto().url())) {
+				PictureOutput picture = new PictureOutput();
+				picture.url = TranspilerHelpers.EscapeStringLiteral(settings.displayPhoto().url());
+				picture.scale = settings.displayPhoto().scale();
+				state.pictureOutputs.put(scope, picture);
+			}
+			if(settings.playSound() != null && hasText(settings.playSound().url())) {
+				SoundOutput sound = new SoundOutput();
+				sound.url = TranspilerHelpers.EscapeStringLiteral(settings.playSound().url());
+				state.soundOutputs.put(scope, sound);
+			}
+			if(settings.playVideo() != null && hasText(settings.playVideo().url())) {
+				VideoOutput video = new VideoOutput();
+				video.url = TranspilerHelpers.EscapeStringLiteral(settings.playVideo().url());
+				state.videoOutputs.put(scope, video);
+			}
+			if(settings.globalVariables() != null && !settings.globalVariables().isEmpty()) {
+				GlobalVariableOutput variables = new GlobalVariableOutput();
+				variables.scope = scope;
+				variables.globalVariableOutputModifiers = new ArrayList<>();
+				for(EditorGameDto.VariableChange change : settings.globalVariables()) {
+					GlobalVariableOutputModifier modifier = new GlobalVariableOutputModifier();
+					modifier.variableName = change.variableName();
+					modifier.operator = change.operator();
+					//The transpiler puts this inside a string, for the player VM to run
+					modifier.value = change.value() == null ? "" : TranspilerHelpers.EscapeStringLiteral(change.value());
+					variables.globalVariableOutputModifiers.add(modifier);
+				}
+				state.globalVariables.put(scope, variables);
+			}
+		});
+		return state;
+	}
+
+	private static Transition transition(EditorGameDto.Connection connection, Map<String, String[]> buttonLabels) {
+		Transition transition = new Transition();
+		transition.transitionId = connection.id() + "_transition";
+		transition.singleButtonPresses = new HashMap<>();
+		transition.sequenceButtonPresses = new HashMap<>();
+		transition.keyboardInputs = new HashMap<>();
+		transition.timerDurations = new HashMap<>();
+		transition.randoms = new HashMap<>();
+		transition.globalVariables = new HashMap<>();
+		connection.transition().inputs().forEach((editorScope, input) -> {
+			String scope = scope(editorScope);
+			if(input instanceof EditorGameDto.ButtonPress press && !press.buttons().isEmpty()) {
+				transition.singleButtonPresses.put(scope, buttonPress(press, buttonLabels.get(labelKey(connection, editorScope))));
+			} else if(input instanceof EditorGameDto.ColorSequence colors && !colors.sequences().isEmpty()) {
+				SequenceButtonPress sequences = new SequenceButtonPress();
+				sequences.scope = scope;
+				sequences.sequences = new ArrayList<>();
+				for(List<Integer> sequence : colors.sequences()) {
+					StringBuilder buttons = new StringBuilder();
+					sequence.forEach(buttons::append);
+					sequences.sequences.add(buttons.toString());
+				}
+				transition.sequenceButtonPresses.put(scope, sequences);
+			} else if(input instanceof EditorGameDto.TextEntry text && !text.entries().isEmpty()) {
+				KeyboardInput keyboardInput = new KeyboardInput();
+				keyboardInput.scope = scope;
+				keyboardInput.keyboardInputs = text.entries();
+				transition.keyboardInputs.put(scope, keyboardInput);
+			} else if(input instanceof EditorGameDto.Timer timer) {
+				TimerDuration duration = new TimerDuration();
+				duration.duration = timer.seconds();
+				transition.timerDurations.put(scope, duration);
+			} else if(input instanceof EditorGameDto.Random) {
+				//TODO: The transpiler and player VM pick evenly, so the probability isn't used
+				Randoms randoms = new Randoms();
+				randoms.randomEnabled = true;
+				transition.randoms.put(scope, randoms);
+			} else if(input instanceof EditorGameDto.VariableConditions conditions && !conditions.conditions().isEmpty()) {
+				transition.globalVariables.put(scope, conditions(scope, conditions.conditions()));
+			}
+		});
+		return transition;
+	}
+
+	/**
+	 * The labels of all four buttons, for each state and scope. The new editor
+	 * keeps a label with the transition its button follows, but the transpiler
+	 * takes all four from one transition, so each gets the same full set.
+	 */
+	private static Map<String, String[]> buttonLabels(List<EditorGameDto.Connection> connections) {
+		Map<String, String[]> labels = new HashMap<>();
+		for(EditorGameDto.Connection connection : connections) {
+			if(connection.transition() == null) {
+				continue;
+			}
+			connection.transition().inputs().forEach((scope, input) -> {
+				if(input instanceof EditorGameDto.ButtonPress press) {
+					String[] scopeLabels = labels.computeIfAbsent(labelKey(connection, scope), key -> DEFAULT_BUTTON_LABELS.clone());
+					for(EditorGameDto.Button button : press.buttons()) {
+						if(button.label() != null) {
+							scopeLabels[button.number() - 1] = TranspilerHelpers.EscapeStringLiteral(button.label());
+						}
+					}
+				}
+			});
+		}
+		return labels;
+	}
+
+	private static String labelKey(EditorGameDto.Connection connection, String scope) {
+		return scope + " " + connection.source();
+	}
+
+	private static SingleButtonPress buttonPress(EditorGameDto.ButtonPress press, String[] labels) {
+		SingleButtonPress buttons = new SingleButtonPress();
+		buttons.button1 = hasButton(press, 1);
+		buttons.button1Label = labels[0];
+		buttons.button2 = hasButton(press, 2);
+		buttons.button2Label = labels[1];
+		buttons.button3 = hasButton(press, 3);
+		buttons.button3Label = labels[2];
+		buttons.button4 = hasButton(press, 4);
+		buttons.button4Label = labels[3];
+		return buttons;
+	}
+
+	private static boolean hasButton(EditorGameDto.ButtonPress press, int number) {
+		return press.buttons().stream().anyMatch(button -> button.number() == number);
+	}
+
+	private static GlobalVariableInput conditions(String scope, List<EditorGameDto.Condition> conditions) {
+		GlobalVariableInput input = new GlobalVariableInput();
+		input.scope = scope;
+		input.globalVariableInputModifiers = new ArrayList<>();
+		for(int i = 0; i < conditions.size(); i++) {
+			EditorGameDto.Condition condition = conditions.get(i);
+			GlobalVariableInputModifier modifier = new GlobalVariableInputModifier();
+			modifier.variableName = condition.variableName();
+			modifier.operator = condition.operator();
+			modifier.value = condition.value();
+			//The transpiler writes every operator, but the last condition has nothing to join
+			modifier.logicalOperator = i == conditions.size() - 1 ? "" : condition.logicalOperator();
+			input.globalVariableInputModifiers.add(modifier);
+		}
+		return input;
+	}
+
+	/** "game" is "Game Wide", "team-1" is "Team 1", "team-1-player-2" is "Team 1 Player 2". */
+	private static String scope(String scope) {
+		if(scope.equals("game")) {
+			return "Game Wide";
+		}
+		Matcher matcher = SCOPE.matcher(scope);
+		if(!matcher.matches()) {
+			throw new IllegalArgumentException("Unknown scope: " + scope);
+		}
+		return "Team " + matcher.group(1) + (matcher.group(2) == null ? "" : " Player " + matcher.group(2));
+	}
+
+	private static boolean hasText(String value) {
+		return value != null && !value.isBlank();
+	}
+}
