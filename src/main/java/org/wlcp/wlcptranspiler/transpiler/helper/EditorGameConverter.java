@@ -62,6 +62,7 @@ public final class EditorGameConverter {
 		}
 
 		Map<String, String[]> buttonLabels = buttonLabels(editorGame.diagram().connections());
+		Map<String, List<EditorGameDto.Random>> randoms = randoms(editorGame.diagram().connections());
 		for(EditorGameDto.Connection editorConnection : editorGame.diagram().connections()) {
 			Connection connection = new Connection();
 			connection.connectionId = editorConnection.id();
@@ -69,7 +70,7 @@ public final class EditorGameConverter {
 			connection.connectionTo = states.get(editorConnection.target());
 			game.connections.add(connection);
 			if(editorConnection.transition() != null) {
-				connection.transition = transition(editorConnection, buttonLabels);
+				connection.transition = transition(editorConnection, buttonLabels, randoms);
 				connection.transition.connection = connection;
 				game.transitions.add(connection.transition);
 			}
@@ -152,7 +153,7 @@ public final class EditorGameConverter {
 		return state;
 	}
 
-	private static Transition transition(EditorGameDto.Connection connection, Map<String, String[]> buttonLabels) {
+	private static Transition transition(EditorGameDto.Connection connection, Map<String, String[]> buttonLabels, Map<String, List<EditorGameDto.Random>> allRandoms) {
 		Transition transition = new Transition();
 		transition.transitionId = connection.id() + "_transition";
 		transition.singleButtonPresses = new HashMap<>();
@@ -164,7 +165,7 @@ public final class EditorGameConverter {
 		connection.transition().inputs().forEach((editorScope, input) -> {
 			String scope = scope(editorScope);
 			if(input instanceof EditorGameDto.ButtonPress press && !press.buttons().isEmpty()) {
-				transition.singleButtonPresses.put(scope, buttonPress(press, buttonLabels.get(labelKey(connection, editorScope))));
+				transition.singleButtonPresses.put(scope, buttonPress(press, buttonLabels.get(scopeKey(connection, editorScope))));
 			} else if(input instanceof EditorGameDto.ColorSequence colors && !colors.sequences().isEmpty()) {
 				SequenceButtonPress sequences = new SequenceButtonPress();
 				sequences.scope = scope;
@@ -184,10 +185,10 @@ public final class EditorGameConverter {
 				TimerDuration duration = new TimerDuration();
 				duration.duration = timer.seconds();
 				transition.timerDurations.put(scope, duration);
-			} else if(input instanceof EditorGameDto.Random) {
-				//TODO: The transpiler and player VM pick evenly, so the probability isn't used
+			} else if(input instanceof EditorGameDto.Random random) {
 				Randoms randoms = new Randoms();
 				randoms.randomEnabled = true;
+				randoms.randomProbability = randomProbability(random, allRandoms.get(scopeKey(connection, editorScope)));
 				transition.randoms.put(scope, randoms);
 			} else if(input instanceof EditorGameDto.VariableConditions conditions && !conditions.conditions().isEmpty()) {
 				transition.globalVariables.put(scope, conditions(scope, conditions.conditions()));
@@ -209,7 +210,7 @@ public final class EditorGameConverter {
 			}
 			connection.transition().inputs().forEach((scope, input) -> {
 				if(input instanceof EditorGameDto.ButtonPress press) {
-					String[] scopeLabels = labels.computeIfAbsent(labelKey(connection, scope), key -> DEFAULT_BUTTON_LABELS.clone());
+					String[] scopeLabels = labels.computeIfAbsent(scopeKey(connection, scope), key -> DEFAULT_BUTTON_LABELS.clone());
 					for(EditorGameDto.Button button : press.buttons()) {
 						if(button.label() != null) {
 							scopeLabels[button.number() - 1] = TranspilerHelpers.EscapeStringLiteral(button.label());
@@ -221,7 +222,41 @@ public final class EditorGameConverter {
 		return labels;
 	}
 
-	private static String labelKey(EditorGameDto.Connection connection, String scope) {
+	/** The random transitions leaving each state, for each scope. */
+	private static Map<String, List<EditorGameDto.Random>> randoms(List<EditorGameDto.Connection> connections) {
+		Map<String, List<EditorGameDto.Random>> randoms = new HashMap<>();
+		for(EditorGameDto.Connection connection : connections) {
+			if(connection.transition() == null) {
+				continue;
+			}
+			connection.transition().inputs().forEach((scope, input) -> {
+				if(input instanceof EditorGameDto.Random random) {
+					randoms.computeIfAbsent(scopeKey(connection, scope), key -> new ArrayList<>()).add(random);
+				}
+			});
+		}
+		return randoms;
+	}
+
+	/**
+	 * The probability the new editor shows, so this has to match its randomShare.
+	 * Locked transitions keep their own and unlocked ones split what is left. When
+	 * every other transition is locked, this one gets what is left either way.
+	 */
+	private static double randomProbability(EditorGameDto.Random random, List<EditorGameDto.Random> all) {
+		List<EditorGameDto.Random> others = new ArrayList<>(all);
+		others.remove(random);
+		double othersLocked = others.stream().filter(EditorGameDto.Random::locked).mapToDouble(EditorGameDto.Random::probability).sum();
+		long othersUnlocked = others.stream().filter(other -> !other.locked()).count();
+		boolean getsTheRest = !others.isEmpty() && othersUnlocked == 0;
+		if(random.locked() && !getsTheRest) {
+			return random.probability();
+		}
+		return Math.max(0, 1 - othersLocked) / (othersUnlocked + 1);
+	}
+
+	/** Transitions leaving the same state for the same scope share a key. */
+	private static String scopeKey(EditorGameDto.Connection connection, String scope) {
 		return scope + " " + connection.source();
 	}
 

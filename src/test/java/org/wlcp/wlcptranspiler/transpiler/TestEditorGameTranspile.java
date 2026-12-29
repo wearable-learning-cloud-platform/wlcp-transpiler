@@ -83,7 +83,33 @@ public class TestEditorGameTranspile {
 
 		FakePlayerVM random = player(game, 2, 2);
 		random.run(1);
-		assertEquals(List.of("NoState", "RandomTransition [2, 3]"), random.calls);
+		assertEquals(List.of("NoState", "RandomTransition [2=0.25, 3=0.75]"), random.calls);
+	}
+
+	private static String random(double probability, boolean locked) {
+		return "\"game\": { \"type\": \"random\", \"probability\": " + probability + ", \"locked\": " + locked + " }";
+	}
+
+	private static List<String> randomCalls(String connections) throws Exception {
+		FakePlayerVM vm = player(transpile("", "", connections), 1, 1);
+		vm.run(1);
+		return vm.calls;
+	}
+
+	@Test
+	public void testUnlockedRandomsSplitWhatIsLeft() throws Exception {
+		//Unlocked transitions' own probabilities aren't used. State 1 loops back to itself.
+		assertEquals(List.of("NoState", "RandomTransition [1=0.2, 2=0.6, 3=0.2]"),
+				randomCalls(connection(2, random(0.5, false)) + connection(3, random(0.6, true)) + connection(4, random(0.9, false))));
+		assertEquals(List.of("NoState", "RandomTransition [2=0.5, 3=0.5]"),
+				randomCalls(connection(3, random(0.1, false)) + connection(4, random(0.9, false))));
+	}
+
+	@Test
+	public void testLockedRandomsKeepTheirProbability() throws Exception {
+		assertEquals(List.of("NoState", "RandomTransition [2=0.3, 3=0.7]"),
+				randomCalls(connection(3, random(0.3, true)) + connection(4, random(0.7, true))));
+		assertEquals(List.of("NoState", "RandomTransition [2=1.0]"), randomCalls(connection(3, random(0.3, true))));
 	}
 
 	@Test

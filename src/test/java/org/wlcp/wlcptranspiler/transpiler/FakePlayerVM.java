@@ -59,10 +59,13 @@ public class FakePlayerVM {
 		return choose.applyAsInt(states);
 	}
 
-	public int RandomTransition(int[] states) {
-		int[] sorted = states.clone();
-		Arrays.sort(sorted);
-		calls.add("RandomTransition " + Arrays.toString(sorted));
+	public int RandomTransition(int[] states, double[] probabilities) {
+		List<String> sorted = new ArrayList<>();
+		for(int i = 0; i < states.length; i++) {
+			sorted.add(states[i] + "=" + probabilities[i]);
+		}
+		sorted.sort(null);
+		calls.add("RandomTransition " + sorted);
 		return choose.applyAsInt(states);
 	}
 

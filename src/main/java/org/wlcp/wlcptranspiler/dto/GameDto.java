@@ -306,9 +306,14 @@ public class GameDto {
 	
 	public static class Randoms {
 		public boolean randomEnabled;
-		
+		public Double randomProbability;
+
 		public boolean getRandomEnabled() {
 			return randomEnabled;
+		}
+
+		public Double getRandomProbability() {
+			return randomProbability;
 		}
 	}
 	
