@@ -59,6 +59,15 @@ public class FakePlayerVM {
 		return choose.applyAsInt(states);
 	}
 
+	public int PhotoCheck(String modelUrl, String[] targetClasses, double[] thresholds, int[] states) {
+		String[] rules = new String[targetClasses.length];
+		for(int i = 0; i < rules.length; i++) {
+			rules[i] = targetClasses[i] + ">=" + thresholds[i];
+		}
+		calls.add("PhotoCheck " + modelUrl + " " + sorted(rules, states));
+		return choose.applyAsInt(states);
+	}
+
 	public int RandomTransition(int[] states, double[] probabilities) {
 		List<String> sorted = new ArrayList<>();
 		for(int i = 0; i < states.length; i++) {

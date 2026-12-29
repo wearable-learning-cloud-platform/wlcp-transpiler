@@ -18,6 +18,7 @@ import org.wlcp.wlcptranspiler.dto.GameDto.GlobalVariableOutput;
 import org.wlcp.wlcptranspiler.dto.GameDto.GlobalVariableOutputModifier;
 import org.wlcp.wlcptranspiler.dto.GameDto.KeyboardInput;
 import org.wlcp.wlcptranspiler.dto.GameDto.OutputState;
+import org.wlcp.wlcptranspiler.dto.GameDto.PhotoCheck;
 import org.wlcp.wlcptranspiler.dto.GameDto.PictureOutput;
 import org.wlcp.wlcptranspiler.dto.GameDto.Randoms;
 import org.wlcp.wlcptranspiler.dto.GameDto.SequenceButtonPress;
@@ -159,6 +160,7 @@ public final class EditorGameConverter {
 		transition.singleButtonPresses = new HashMap<>();
 		transition.sequenceButtonPresses = new HashMap<>();
 		transition.keyboardInputs = new HashMap<>();
+		transition.photoChecks = new HashMap<>();
 		transition.timerDurations = new HashMap<>();
 		transition.randoms = new HashMap<>();
 		transition.globalVariables = new HashMap<>();
@@ -181,6 +183,12 @@ public final class EditorGameConverter {
 				keyboardInput.scope = scope;
 				keyboardInput.keyboardInputs = text.entries();
 				transition.keyboardInputs.put(scope, keyboardInput);
+			} else if(input instanceof EditorGameDto.PhotoCheck photo && hasText(photo.modelUrl())) {
+				PhotoCheck photoCheck = new PhotoCheck();
+				photoCheck.modelUrl = photo.modelUrl();
+				photoCheck.targetClass = photo.targetClass();
+				photoCheck.threshold = photo.threshold();
+				transition.photoChecks.put(scope, photoCheck);
 			} else if(input instanceof EditorGameDto.Timer timer) {
 				TimerDuration duration = new TimerDuration();
 				duration.duration = timer.seconds();

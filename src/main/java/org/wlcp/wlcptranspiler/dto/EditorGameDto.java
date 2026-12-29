@@ -58,7 +58,8 @@ public record EditorGameDto(String id, int teamCount, int playerCount, Diagram d
 	@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
 	@JsonSubTypes({ @Type(value = ButtonPress.class, name = "buttonPress"),
 			@Type(value = ColorSequence.class, name = "colorSequence"),
-			@Type(value = TextEntry.class, name = "textEntry"), @Type(value = Timer.class, name = "timer"),
+			@Type(value = TextEntry.class, name = "textEntry"),
+			@Type(value = PhotoCheck.class, name = "photoCheck"), @Type(value = Timer.class, name = "timer"),
 			@Type(value = Random.class, name = "random"),
 			@Type(value = VariableConditions.class, name = "globalVariable") })
 	public sealed interface TransitionInput {
@@ -78,6 +79,13 @@ public record EditorGameDto(String id, int teamCount, int playerCount, Diagram d
 
 	/** An empty entry means any text no other transition uses. */
 	public record TextEntry(List<String> entries) implements TransitionInput {
+	}
+
+	/**
+	 * A photo the image model at modelUrl scores at least threshold (0 to 1) for targetClass.
+	 * An empty targetClass means any photo no other transition matches.
+	 */
+	public record PhotoCheck(String modelUrl, String targetClass, Double threshold) implements TransitionInput {
 	}
 
 	public record Timer(int seconds) implements TransitionInput {

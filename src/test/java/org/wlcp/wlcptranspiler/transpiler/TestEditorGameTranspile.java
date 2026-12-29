@@ -112,6 +112,34 @@ public class TestEditorGameTranspile {
 		assertEquals(List.of("NoState", "RandomTransition [2=1.0]"), randomCalls(connection(3, random(0.3, true))));
 	}
 
+	private static String photo(String scope, String targetClass, String threshold) {
+		return "\"" + scope + "\": { \"type\": \"photoCheck\", \"modelUrl\": \"https://m/a/\", \"targetClass\": \"" + targetClass + "\", \"threshold\": " + threshold + " }";
+	}
+
+	@Test
+	public void testPhotoChecksShareOneCall() throws Exception {
+		String game = transpile("", "",
+				connection(3, photo("team-1", "Say \\\"tri\\\"", "0.9")) + connection(4, photo("team-1", "", "0")));
+
+		FakePlayerVM team1 = player(game, 1, 2);
+		team1.run(1);
+		assertEquals(List.of("NoState", "PhotoCheck https://m/a/ [>=0.0=3, Say \"tri\">=0.9=2]"), team1.calls);
+
+		//Another team has nothing to wait for
+		FakePlayerVM team2 = player(game, 2, 1);
+		team2.run(1);
+		assertEquals(false, team2.calls.toString().contains("PhotoCheck"));
+	}
+
+	@Test
+	public void testPhotoCheckWithATimeOut() throws Exception {
+		FakePlayerVM vm = player(transpile("", "", connection(3, photo("game", "Triangle", "null"))
+				+ connection(4, "\"game\": { \"type\": \"timer\", \"seconds\": 5 }")), 1, 1);
+		vm.run(1);
+		//No threshold means the editor's default
+		assertEquals(List.of("NoState", "Timer 5 3", "PhotoCheck https://m/a/ [Triangle>=0.8=2]"), vm.calls);
+	}
+
 	@Test
 	public void testButtonLabelsComeFromEveryTransition() throws Exception {
 		FakePlayerVM vm = player(transpile("", "",
