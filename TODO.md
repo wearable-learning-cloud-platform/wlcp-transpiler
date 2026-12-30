@@ -3,27 +3,20 @@
 Known problems with transpiling and running games from the new editor
 (`/transpilerController/v2/transpileGame`). Written 2026-12-28; line numbers are from then.
 
-Only the `**=` parse error (item 1) has been reproduced. The rest comes from reading the
-code, so start each one with a failing test.
+Items 1, 6 and 10 have been reproduced, and have disabled tests in `TestKnownProblems`. Items 2, 3
+and 11 have been reproduced but have no tests yet. The rest comes from reading the code, so start
+each one with a failing test.
 
-Items 1 to 4 come first. 1, 2 and 4 are small. 3 and 5 both need new game server methods,
-so do them together.
+Do the show stoppers first, then items 1 and 4, which are small. Item 3 needs a new game server
+method. Items keep their numbers when they move, so they aren't in order.
 
 Paths starting `transpiler/` or `serivce/` are under `src/main/java/org/wlcp/wlcptranspiler/`.
 `PlayerVMService` is in wlcp-gameserver, under
 `src/main/java/org/wlcp/wlcpgameserver/service/impl/`.
 
-## Fix first
+## Show stoppers
 
-- [ ] **1. The exponent operator `**=` fails when the game runs** (wlcp-transpiler)
-  - Problem: the editor offers `**=` and wlcp-api saves it, but Nashorn 15.6 can't parse `**=`
-    or `**`, even with `--language=es6`: `Expected an operand but found *=`. The expression is
-    evaluated when the state is reached, so the game transpiles and then fails mid-game.
-  - Fix: in `transpiler/helper/EditorGameConverter.java` (`outputState`), turn `score **= 2`
-    into `score = Math.pow(score, (2))`.
-  - Also: `**` typed into a free-form `expression` fails the same way. Rewrite it or reject it
-    with a clear error (see item 9).
-  - Test: run a `**=` change through `FakePlayerVM`, which uses the same engine.
+Found or confirmed on 2026-12-29. Do 2 first: it is small and only touches this repo.
 
 - [ ] **2. Transpiling two games at once can mix them up** (wlcp-transpiler)
   - Problem: `serivce/impl/JavaScriptTranspilerServiceImpl.java:25-26` is a singleton that keeps
@@ -31,6 +24,8 @@ Paths starting `transpiler/` or `serivce/` are under `src/main/java/org/wlcp/wlc
     This affects V1 and V2.
   - Fix: make both local to `transpile`.
   - Test: transpile different games from several threads and compare with the one-at-a-time output.
+  - Reproduced 2026-12-29: with 4 threads transpiling constantly, 17,400 of 20,000 scripts were wrong
+    and 2,032 more calls threw. Many scripts didn't contain their own game's text.
 
 - [ ] **3. Variable conditions loop without waiting** (wlcp-transpiler and wlcp-gameserver)
   - Problem: the generated condition is a plain `if`. When none matches, the state doesn't change
@@ -44,6 +39,46 @@ Paths starting `transpiler/` or `serivce/` are under `src/main/java/org/wlcp/wlc
     or the player reconnects or shuts down. Generate a call to it instead of the `if`
     in `transpiler/transition/GlobalVariableTransitionType.java`.
   - Test: with a condition that starts false, outputs and changes happen once, and the time-out fires.
+  - Reproduced 2026-12-29 with a stand-in player VM: a `score > 5` condition that stayed false sent
+    the state's text about 1.1 million times in 5 seconds.
+
+- [ ] **11. Ordinary input can stop a game from running** (wlcp-transpiler)
+  - Problem: the transpiler doesn't check what authors type, so mistakes only show up when the game
+    is started or played. All of these were reproduced:
+
+    | What the author enters | Result |
+    |---|---|
+    | Variable named `my score`, `my-score` or `2nd` | Script won't load |
+    | Number default of `abc` or `1,000` | Script won't load |
+    | Unquoted text: `word = hello` or `word == hello` (see item 7) | Crashes mid-game |
+    | Blank value in a variable change | Crashes mid-game |
+    | Blank value in a condition | Script won't load |
+    | Variable named `state` (default 5) | Hangs with no output |
+    | Variable named `$cash`, when it is changed | Crashes mid-game |
+    | `$eval( score )` with spaces, or `$eval()` | Crashes mid-game |
+    | `$eval( )` | Transpiling throws `ArrayIndexOutOfBoundsException` |
+    | Text containing U+2028, an invisible line separator that can be pasted in | Script won't load |
+
+  - Fix:
+    - escape U+2028 and U+2029 in both escape methods of `transpiler/helper/TranspilerHelpers.java`
+    - trim the name in `$eval( score )`, and handle an empty one
+    - keep variables apart from the script's own names (`state`, `running`, `team`, `player`, `start`
+      and so on), which share the `FSMGame` object
+    - reject bad variable names, number defaults and blank values with a clear error (see item 9)
+  - Test: run each row through `FakePlayerVM`.
+  - Items 1, 7 and 10 also stop a game or end it early.
+
+## Fix first
+
+- [ ] **1. The exponent operator `**=` fails when the game runs** (wlcp-transpiler)
+  - Problem: the editor offers `**=` and wlcp-api saves it, but Nashorn 15.6 can't parse `**=`
+    or `**`, even with `--language=es6`: `Expected an operand but found *=`. The expression is
+    evaluated when the state is reached, so the game transpiles and then fails mid-game.
+  - Fix: in `transpiler/helper/EditorGameConverter.java` (`outputState`), turn `score **= 2`
+    into `score = Math.pow(score, (2))`.
+  - Also: `**` typed into a free-form `expression` fails the same way. Rewrite it or reject it
+    with a clear error (see item 9).
+  - Test: run a `**=` change through `FakePlayerVM`, which uses the same engine.
 
 - [ ] **4. One failing expression can block variables for every player** (wlcp-gameserver)
   - Problem: `getGlobalVariableMaster` and `setGlobalVariableMaster` (`PlayerVMService.java:394`
@@ -82,6 +117,22 @@ Paths starting `transpiler/` or `serivce/` are under `src/main/java/org/wlcp/wlc
     `HashMap` (`transpiler/steps/GenerateStateMachineFunctionsStep.java:108`).
   - Fix: use a `LinkedHashMap` to keep the diagram's order, and stop at the first match.
     Item 3 may replace this code, so settle the order there.
+
+- [ ] **10. Team 10's players can end the game for Team 1** (wlcp-transpiler)
+  - Problem: `containsScopes` in `transpiler/transition/NoTransitionType.java` finds a team's players
+    with `contains`, so "Team 1" also matches "Team 10 Player 1". If Team 1 has an input and a
+    Team 10 player has their own, Team 1's players get `NoTransition` and the game ends for them.
+    The same goes for Team 2 and Team 20, and so on. The editor has no maximum number of teams.
+  - Fix: compare whole team names, for example `startsWith("Team 1 ")` with the trailing space.
+  - Test: enable `testTeam10sPlayersDoNotAffectTeam1` in `TestKnownProblems`.
+
+- [ ] **12. An old time-out may move a player out of a later state** (wlcp-gameserver, not tested)
+  - Problem: `PlayerVMService.Timer` never cancels its timer. If a player answers before the time-out,
+    it still sets `timerElapsed` later, and the next state that waits for input would then jump to the
+    old time-out's state.
+  - Fix: cancel the timer and clear `timerElapsed` when the player leaves the state.
+  - Test: answer before a time-out, wait in the next state until it would have fired, and check the
+    player stays there.
 
 ## Nice to have
 
