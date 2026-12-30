@@ -2,6 +2,7 @@ package org.wlcp.wlcptranspiler.transpiler.steps;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -107,7 +108,8 @@ public class GenerateStateMachineFunctionsStep implements ITranspilerStep {
 			
 		} else if(fromConnections.size() > 1) { //If there is more than one connection
 			
-			Map<Connection, Transition> connectionTransitions = new HashMap<Connection, Transition>();
+			//In the order of the diagram, since the first match wins
+			Map<Connection, Transition> connectionTransitions = new LinkedHashMap<Connection, Transition>();
 			List<Connection> connectionsWithoutTransitions = new ArrayList<Connection>();
 			
 			//Loop through the connections and determine which have transitions and which don't

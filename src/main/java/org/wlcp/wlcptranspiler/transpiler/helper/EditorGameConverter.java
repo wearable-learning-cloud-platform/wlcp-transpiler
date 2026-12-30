@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -42,6 +43,15 @@ public final class EditorGameConverter {
 
 	private static final String[] DEFAULT_BUTTON_LABELS = { "Red Button", "Green Button", "Blue Button", "Black Button" };
 
+	/** Where a change or condition holds a whole expression instead of naming a variable. */
+	private static final String EXPRESSION = "expression";
+
+	/** The script keeps its own state in the same object as the variables. */
+	private static final Pattern RESERVED_NAME = Pattern.compile("expression|true|false|null|gameInstanceId|team|player|playerVM|running|state|oldState"
+			+ "|start|stateMachine|(?:START|OUTPUT)_STATE_\\d+");
+
+	private static final Pattern NUMBER = Pattern.compile("[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?");
+
 	private EditorGameConverter() {
 	}
 
@@ -56,8 +66,11 @@ public final class EditorGameConverter {
 
 		//The transpiler finds states by reference, so connections have to share these
 		Map<String, State> states = new HashMap<>();
+		Map<String, String> names = new HashMap<>();
+		Map<String, String> variables = variableTypes(editorGame.diagram().states());
 		for(EditorGameDto.State editorState : editorGame.diagram().states()) {
-			State state = editorState instanceof EditorGameDto.Start start ? startState(start) : outputState((EditorGameDto.Output) editorState);
+			State state = editorState instanceof EditorGameDto.Start start ? startState(start) : outputState((EditorGameDto.Output) editorState, variables);
+			names.put(state.stateId, stateName(editorState));
 			game.states.add(state);
 			states.put(state.stateId, state);
 		}
@@ -71,12 +84,31 @@ public final class EditorGameConverter {
 			connection.connectionTo = states.get(editorConnection.target());
 			game.connections.add(connection);
 			if(editorConnection.transition() != null) {
-				connection.transition = transition(editorConnection, buttonLabels, randoms);
+				connection.transition = transition(editorConnection, buttonLabels, randoms, variables,
+						"The transition from " + names.get(editorConnection.source()) + " to " + names.get(editorConnection.target()));
 				connection.transition.connection = connection;
 				game.transitions.add(connection.transition);
 			}
 		}
 		return game;
+	}
+
+	/** The type of each variable, by name. */
+	private static Map<String, String> variableTypes(List<EditorGameDto.State> states) {
+		Map<String, String> types = new HashMap<>();
+		for(EditorGameDto.State state : states) {
+			if(state instanceof EditorGameDto.Start start) {
+				start.globalVariables().forEach(variable -> types.put(variable.name(), variable.type().toUpperCase(Locale.ROOT)));
+			}
+		}
+		return types;
+	}
+
+	private static String stateName(EditorGameDto.State state) {
+		if(state instanceof EditorGameDto.Output output) {
+			return "state \"" + (hasText(output.label()) ? output.label() : output.id()) + "\"";
+		}
+		return "the Start state";
 	}
 
 	private static StartState startState(EditorGameDto.Start start) {
@@ -86,26 +118,46 @@ public final class EditorGameConverter {
 		state.globalVariables = new ArrayList<>();
 		for(EditorGameDto.GlobalVariable editorVariable : start.globalVariables()) {
 			GlobalVariable variable = new GlobalVariable();
-			variable.name = editorVariable.name();
+			variable.name = variableName(editorVariable.name());
 			variable.type = editorVariable.type().toUpperCase(Locale.ROOT);
-			variable.defaultValue = defaultValue(variable.type, editorVariable.defaultValue());
+			variable.defaultValue = defaultValue(variable.name, variable.type, editorVariable.defaultValue());
 			state.globalVariables.add(variable);
 		}
 		return state;
 	}
 
-	/** Numbers and booleans are written as they are, so they can't be blank. */
-	private static String defaultValue(String type, String value) {
-		if(type.equals("STRING")) {
-			return value == null ? "" : TranspilerHelpers.EscapeStringLiteral(value);
+	private static String variableName(String name) {
+		if(name == null || !VariableExpressions.isVariableName(name)) {
+			throw new InvalidGameException("The variable name \"" + name + "\" can only have letters, digits and _, and can't start with a digit");
 		}
-		if(!hasText(value)) {
-			return type.equals("NUMBER") ? "0" : "false";
+		if(RESERVED_NAME.matcher(name).matches()) {
+			throw new InvalidGameException("The variable name \"" + name + "\" is used by the game itself, so the variable needs another name");
 		}
-		return value;
+		return name;
 	}
 
-	private static OutputState outputState(EditorGameDto.Output output) {
+	/** Numbers and booleans are written as they are, so they have to be valid. */
+	private static String defaultValue(String name, String type, String value) {
+		if(type.equals("NUMBER")) {
+			String number = hasText(value) ? value.trim() : "0";
+			if(!NUMBER.matcher(number).matches()) {
+				throw new InvalidGameException("The default value of \"" + name + "\" has to be a number, not \"" + value + "\"");
+			}
+			//JavaScript takes a leading 0 to mean base 8
+			return number.replaceFirst("^([+-]?)0+(?=\\d)", "$1");
+		}
+		if(type.equals("BOOLEAN")) {
+			String bool = hasText(value) ? value.trim().toLowerCase(Locale.ROOT) : "false";
+			if(!bool.equals("true") && !bool.equals("false")) {
+				throw new InvalidGameException("The default value of \"" + name + "\" has to be true or false, not \"" + value + "\"");
+			}
+			return bool;
+		}
+		return value == null ? "" : TranspilerHelpers.EscapeStringLiteral(value);
+	}
+
+	private static OutputState outputState(EditorGameDto.Output output, Map<String, String> variables) {
+		String where = "In " + stateName(output) + ", ";
 		OutputState state = new OutputState();
 		state.stateId = output.id();
 		state.stateType = StateType.OUTPUT_STATE;
@@ -118,6 +170,7 @@ public final class EditorGameConverter {
 		output.outputs().forEach((editorScope, settings) -> {
 			String scope = scope(editorScope);
 			if(settings.displayText() != null && !settings.displayText().isEmpty()) {
+				checkEvals(settings.displayText(), where);
 				state.displayText.put(scope, settings.displayText());
 			}
 			if(settings.displayPhoto() != null && hasText(settings.displayPhoto().url())) {
@@ -136,25 +189,87 @@ public final class EditorGameConverter {
 				video.url = TranspilerHelpers.EscapeStringLiteral(settings.playVideo().url());
 				state.videoOutputs.put(scope, video);
 			}
-			if(settings.globalVariables() != null && !settings.globalVariables().isEmpty()) {
-				GlobalVariableOutput variables = new GlobalVariableOutput();
-				variables.scope = scope;
-				variables.globalVariableOutputModifiers = new ArrayList<>();
-				for(EditorGameDto.VariableChange change : settings.globalVariables()) {
-					GlobalVariableOutputModifier modifier = new GlobalVariableOutputModifier();
-					modifier.variableName = change.variableName();
-					modifier.operator = change.operator();
-					//The transpiler puts this inside a string, for the player VM to run
-					modifier.value = change.value() == null ? "" : TranspilerHelpers.EscapeStringLiteral(change.value());
-					variables.globalVariableOutputModifiers.add(modifier);
-				}
-				state.globalVariables.put(scope, variables);
+			List<GlobalVariableOutputModifier> changes = changes(settings.globalVariables(), variables, where);
+			if(!changes.isEmpty()) {
+				GlobalVariableOutput variableOutput = new GlobalVariableOutput();
+				variableOutput.scope = scope;
+				variableOutput.globalVariableOutputModifiers = changes;
+				state.globalVariables.put(scope, variableOutput);
 			}
 		});
 		return state;
 	}
 
-	private static Transition transition(EditorGameDto.Connection connection, Map<String, String[]> buttonLabels, Map<String, List<EditorGameDto.Random>> allRandoms) {
+	/** Player VMs look up each $eval() as FSMGame.name. */
+	private static void checkEvals(String text, String where) {
+		for(String eval : TranspilerHelpers.GetEvals(text)) {
+			String lookup = "FSMGame." + eval;
+			if(!VariableExpressions.isValidScript(lookup) || !VariableExpressions.unknownNames(lookup, List.of()).isEmpty()) {
+				throw new InvalidGameException(where + "$eval(" + eval + ") has to name one variable");
+			}
+		}
+	}
+
+	private static List<GlobalVariableOutputModifier> changes(List<EditorGameDto.VariableChange> changes, Map<String, String> variables, String where) {
+		List<GlobalVariableOutputModifier> modifiers = new ArrayList<>();
+		if(changes == null) {
+			return modifiers;
+		}
+		for(EditorGameDto.VariableChange change : changes) {
+			//Rows the author hasn't picked a variable for
+			if(!hasText(change.variableName())) {
+				continue;
+			}
+			String value = value(change.variableName(), change.value(), variables, where);
+			if(!change.variableName().equals(EXPRESSION) && !"**=".equals(change.operator())) {
+				checkScript("FSMGame." + change.variableName() + " " + change.operator() + " " + reference(value, variables), change.variableName(), where);
+			}
+			GlobalVariableOutputModifier modifier = new GlobalVariableOutputModifier();
+			modifier.variableName = change.variableName();
+			modifier.operator = change.operator();
+			//The transpiler puts this inside a string, for the player VM to run
+			modifier.value = TranspilerHelpers.EscapeStringLiteral(value);
+			modifiers.add(modifier);
+		}
+		return modifiers;
+	}
+
+	/** The value as JavaScript. Text for a string variable doesn't need quotes. */
+	private static String value(String variable, String value, Map<String, String> variables, String where) {
+		boolean expression = variable.equals(EXPRESSION);
+		if(!expression && !variables.containsKey(variable)) {
+			throw new InvalidGameException(where + "\"" + variable + "\" isn't one of the game's variables");
+		}
+		String text = value == null ? "" : value.trim();
+		if(!expression && variables.get(variable).equals("STRING") && !VariableExpressions.isTextExpression(text, variables.keySet())) {
+			return "\"" + TranspilerHelpers.EscapeStringLiteral(text) + "\"";
+		}
+		if(text.isEmpty()) {
+			throw new InvalidGameException(where + "\"" + variable + "\" has no value");
+		}
+		Set<String> unknown = VariableExpressions.unknownNames(text, variables.keySet());
+		if(!unknown.isEmpty()) {
+			throw new InvalidGameException(where + "\"" + unknown.iterator().next() + "\" isn't one of the game's variables. Text needs quotes around it");
+		}
+		//An expression can be several statements
+		String script = reference(text, variables);
+		checkScript(expression ? script : "(" + script + "\n)", variable, where);
+		return text;
+	}
+
+	private static String reference(String expression, Map<String, String> variables) {
+		return VariableExpressions.replaceVariables(expression, variables.keySet(), name -> "FSMGame." + name);
+	}
+
+	private static void checkScript(String script, String variable, String where) {
+		if(!VariableExpressions.isValidScript(script)) {
+			throw new InvalidGameException(where + (variable.equals(EXPRESSION) ? "an expression" : "the value or operator for \"" + variable + "\"")
+					+ " isn't valid" + (script.contains("**") ? ". Use Math.pow(a, b) instead of a ** b" : ""));
+		}
+	}
+
+	private static Transition transition(EditorGameDto.Connection connection, Map<String, String[]> buttonLabels, Map<String, List<EditorGameDto.Random>> allRandoms,
+			Map<String, String> variables, String name) {
 		Transition transition = new Transition();
 		transition.transitionId = connection.id() + "_transition";
 		transition.singleButtonPresses = new HashMap<>();
@@ -198,8 +313,12 @@ public final class EditorGameConverter {
 				randoms.randomEnabled = true;
 				randoms.randomProbability = randomProbability(random, allRandoms.get(scopeKey(connection, editorScope)));
 				transition.randoms.put(scope, randoms);
-			} else if(input instanceof EditorGameDto.VariableConditions conditions && !conditions.conditions().isEmpty()) {
-				transition.globalVariables.put(scope, conditions(scope, conditions.conditions()));
+			} else if(input instanceof EditorGameDto.VariableConditions conditions) {
+				//Leaves out rows the author hasn't picked a variable for
+				List<EditorGameDto.Condition> used = conditions.conditions().stream().filter(condition -> hasText(condition.variableName())).toList();
+				if(!used.isEmpty()) {
+					transition.globalVariables.put(scope, conditions(scope, used, variables, name + ": "));
+				}
 			}
 		});
 		return transition;
@@ -285,7 +404,7 @@ public final class EditorGameConverter {
 		return press.buttons().stream().anyMatch(button -> button.number() == number);
 	}
 
-	private static GlobalVariableInput conditions(String scope, List<EditorGameDto.Condition> conditions) {
+	private static GlobalVariableInput conditions(String scope, List<EditorGameDto.Condition> conditions, Map<String, String> variables, String where) {
 		GlobalVariableInput input = new GlobalVariableInput();
 		input.scope = scope;
 		input.globalVariableInputModifiers = new ArrayList<>();
@@ -294,9 +413,15 @@ public final class EditorGameConverter {
 			GlobalVariableInputModifier modifier = new GlobalVariableInputModifier();
 			modifier.variableName = condition.variableName();
 			modifier.operator = condition.operator();
-			modifier.value = condition.value();
+			modifier.value = value(condition.variableName(), condition.value(), variables, where);
+			if(!modifier.variableName.equals(EXPRESSION)) {
+				checkScript("(FSMGame." + modifier.variableName + " " + modifier.operator + " " + reference(modifier.value, variables) + "\n)", modifier.variableName, where);
+			}
 			//The transpiler writes every operator, but the last condition has nothing to join
 			modifier.logicalOperator = i == conditions.size() - 1 ? "" : condition.logicalOperator();
+			if(i < conditions.size() - 1 && !hasText(modifier.logicalOperator)) {
+				throw new InvalidGameException(where + "the conditions need \"and\" or \"or\" between them");
+			}
 			input.globalVariableInputModifiers.add(modifier);
 		}
 		return input;
@@ -309,7 +434,7 @@ public final class EditorGameConverter {
 		}
 		Matcher matcher = SCOPE.matcher(scope);
 		if(!matcher.matches()) {
-			throw new IllegalArgumentException("Unknown scope: " + scope);
+			throw new InvalidGameException("Unknown scope: " + scope);
 		}
 		return "Team " + matcher.group(1) + (matcher.group(2) == null ? "" : " Player " + matcher.group(2));
 	}

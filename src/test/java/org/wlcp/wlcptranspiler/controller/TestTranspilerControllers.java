@@ -101,12 +101,38 @@ public class TestTranspilerControllers {
 	public void testV2TranspilesTheConvertedGame() {
 		when(editorGameClient.getGame(ID, "Bearer owner"))
 				.thenReturn(new EditorGameDto("id", 1, 1, new EditorGameDto.Diagram(List.of(), List.of())));
-		when(service.transpile(any())).thenAnswer(call -> "script of " + call.<GameDto>getArgument(0).gameId);
+		when(service.transpile(any())).thenAnswer(call -> "var id = '" + call.<GameDto>getArgument(0).gameId + "';");
 
 		ResponseEntity<String> response = v2.transpile(ID, "Bearer owner");
 
 		assertEquals(200, response.getStatusCode().value());
-		assertEquals("script of id", response.getBody());
+		assertEquals("var id = 'id';", response.getBody());
+	}
+
+	private void assertV2Refuses(String message) throws Exception {
+		MockMvcBuilders.standaloneSetup(v2).build()
+				.perform(get("/transpilerController/v2/transpileGame").param("gameId", ID.toString()).header("Authorization", "Bearer owner"))
+				.andExpect(status().isUnprocessableEntity())
+				.andExpect(content().contentTypeCompatibleWith("text/plain"))
+				.andExpect(content().string(message));
+	}
+
+	@Test
+	public void testV2SaysWhatIsWrongWithAGame() throws Exception {
+		when(editorGameClient.getGame(ID, "Bearer owner")).thenReturn(new EditorGameDto("id", 1, 1, new EditorGameDto.Diagram(
+				List.of(new EditorGameDto.Start("1", List.of(new EditorGameDto.GlobalVariable("é", "number", "abc")))), List.of())));
+
+		assertV2Refuses("The default value of \"é\" has to be a number, not \"abc\"");
+		verifyNoInteractions(service);
+	}
+
+	@Test
+	public void testV2RefusesAScriptThatCannotRun() throws Exception {
+		when(editorGameClient.getGame(ID, "Bearer owner"))
+				.thenReturn(new EditorGameDto("id", 1, 1, new EditorGameDto.Diagram(List.of(), List.of())));
+		when(service.transpile(any())).thenReturn("var = ;");
+
+		assertV2Refuses("The game contains something that can't be run");
 	}
 
 	private void assertV2Fails(FeignException failure, int status) {

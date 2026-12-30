@@ -175,14 +175,22 @@ public class TestTransitionTypes {
 	@Test
 	public void testVariableConditions() {
 		GlobalVariableTransitionType type = new GlobalVariableTransitionType();
-		Transition transition = Games.conditions(TEAM, Games.condition("score", ">", "3", "&&"), Games.condition("expression", "", "done && score != \"x\"", ""));
+		Transition transition = Games.conditions(TEAM, Games.condition("score", ">", "score - 1", "&&"), Games.condition("expression", "", "done && score != \"x\"", ""));
 
 		assertEquals("      if(this.team == 1) {\n"
-				+ "      if(this.playerVM.getGlobalVariable(\"score\") > 3 && this.playerVM.setGlobalVariable(\"FSMGame.done && FSMGame.score != \\\"x\\\"\")) { \n"
-				+ "         this.state = states.OUTPUT_STATE_1;\n"
-				+ "      }\n"
+				+ "         this.state = this.playerVM.VariableCondition([\"FSMGame.score > FSMGame.score - 1 && (FSMGame.done && FSMGame.score != \\\"x\\\")\"], [states.OUTPUT_STATE_1]);\n"
 				+ "      }\n", generate(type, TEAM, transition));
 		assertEquals("", generate(type, "Team 2", transition));
 		assertEquals("", generate(type, TEAM, Games.conditions(TEAM)));
+	}
+
+	@Test
+	public void testVariableConditionsShareOneCallInOrder() {
+		Transition[] transitions = { Games.conditions(GAME_WIDE, Games.condition("score", ">", "5", "")), Games.timer(GAME_WIDE, 5),
+				Games.conditions(GAME_WIDE, Games.condition("expression", "", "score = 1; done", "")) };
+
+		assertEquals("      this.state = this.playerVM.VariableCondition([\"FSMGame.score > 5\", \"eval(\\\"FSMGame.score = 1; FSMGame.done\\\")\"], [states.OUTPUT_STATE_1, states.OUTPUT_STATE_3]);\n",
+				generate(new GlobalVariableTransitionType(), GAME_WIDE, transitions));
+		assertEquals("      this.playerVM.Timer(5, states.OUTPUT_STATE_2);\n", generate(new TimerDurationTransitionType(), GAME_WIDE, transitions));
 	}
 }

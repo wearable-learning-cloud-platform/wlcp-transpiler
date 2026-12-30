@@ -49,12 +49,15 @@ public class TestEditorGameConverter {
 
 	private static final OutputSettings NOTHING = new OutputSettings(null, null, null, null, null);
 
+	private static final EditorGameDto.Start START = new EditorGameDto.Start("1", List.of(new EditorGameDto.GlobalVariable("word", "string", ""),
+			new EditorGameDto.GlobalVariable("other", "string", ""), new EditorGameDto.GlobalVariable("score", "number", ""), new EditorGameDto.GlobalVariable("done", "boolean", "")));
+
 	private static GameDto convert(List<EditorGameDto.State> states, EditorGameDto.Connection... connections) {
 		return EditorGameConverter.convert(new EditorGameDto("id", 2, 3, new EditorGameDto.Diagram(states, List.of(connections))));
 	}
 
 	private static OutputState convertOutput(String scope, OutputSettings settings) {
-		return (OutputState) convert(List.of(new EditorGameDto.Output("2", "Label", Map.of(scope, settings)))).states.get(0);
+		return (OutputState) convert(List.of(START, new EditorGameDto.Output("2", "Label", Map.of(scope, settings)))).states.get(1);
 	}
 
 	private static GlobalVariable convertVariable(String type, String defaultValue) {
@@ -68,7 +71,7 @@ public class TestEditorGameConverter {
 		for(int i = 0; i < inputs.length; i++) {
 			connections[i] = new EditorGameDto.Connection("c" + i, "1", "1", new EditorGameDto.Transition(Map.of("game", inputs[i])));
 		}
-		return convert(List.of(new EditorGameDto.Start("1", List.of())), connections).transitions;
+		return convert(List.of(START), connections).transitions;
 	}
 
 	@Test
@@ -98,7 +101,7 @@ public class TestEditorGameConverter {
 
 	@ParameterizedTest
 	@CsvSource(nullValues = "null", value = {
-			"number, 5, NUMBER, 5", "number, null, NUMBER, 0", "number, ' ', NUMBER, 0",
+			"number, 5, NUMBER, 5", "number, -007.5, NUMBER, -7.5", "number, 0, NUMBER, 0", "number, 1e3, NUMBER, 1e3", "boolean, True, BOOLEAN, true", "number, null, NUMBER, 0", "number, ' ', NUMBER, 0",
 			"boolean, true, BOOLEAN, true", "boolean, null, BOOLEAN, false", "boolean, '', BOOLEAN, false",
 			"string, a \"b\", STRING, a \\\"b\\\"", "string, null, STRING, ''", "string, ' ', STRING, ' '" })
 	public void testVariableDefaults(String type, String value, String expectedType, String expectedValue) {
@@ -139,7 +142,8 @@ public class TestEditorGameConverter {
 		assertEquals("word", changes.get(0).getVariableName());
 		assertEquals("=", changes.get(0).getOperator());
 		assertEquals("\\\"x\\\"", changes.get(0).getValue());
-		assertEquals("", changes.get(1).getValue());
+		//No text is empty text
+		assertEquals("\\\"\\\"", changes.get(1).getValue());
 	}
 
 	static Stream<OutputSettings> unsetOutputs() {

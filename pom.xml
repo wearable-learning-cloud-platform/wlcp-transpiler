@@ -44,12 +44,11 @@
 				</exclusion>
 			</exclusions>
 		</dependency>
-		<!-- The engine wlcp-gameserver runs transpiled games in -->
+		<!-- The engine wlcp-gameserver runs transpiled games in, used here to check them -->
 		<dependency>
 			<groupId>org.openjdk.nashorn</groupId>
 			<artifactId>nashorn-core</artifactId>
 			<version>15.6</version>
-			<scope>test</scope>
 		</dependency>
 	</dependencies>
 

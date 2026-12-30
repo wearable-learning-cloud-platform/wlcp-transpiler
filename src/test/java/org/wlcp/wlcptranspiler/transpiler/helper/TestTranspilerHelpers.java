@@ -127,6 +127,19 @@ public class TestTranspilerHelpers {
 	}
 
 	@Test
+	public void testGetEvals() {
+		assertEquals(List.of("a", "b"), TranspilerHelpers.GetEvals("$eval(a) $eval( b + 1 ) $eval() $eval( ) $eval(c"));
+	}
+
+	@Test
+	public void testUnescapeStringLiteral() {
+		String text = "a\\b \"c\" it's\r\n\u2028\u2029";
+		assertEquals(text, TranspilerHelpers.UnescapeStringLiteral(TranspilerHelpers.EscapeStringLiteral(text)));
+		assertEquals("\t'x\\", TranspilerHelpers.UnescapeStringLiteral("\\t\\'\\x\\"));
+		assertEquals("u12", TranspilerHelpers.UnescapeStringLiteral("\\u12"));
+	}
+
+	@Test
 	public void testEscapeStringLiteralLeavesEvalAndApostrophes() {
 		assertEquals("a\\\\b \\\"c\\\" it's\\r\\n$eval(x)", TranspilerHelpers.EscapeStringLiteral("a\\b \"c\" it's\r\n$eval(x)"));
 	}

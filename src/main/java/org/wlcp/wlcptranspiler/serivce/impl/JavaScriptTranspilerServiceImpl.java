@@ -22,20 +22,14 @@ import org.wlcp.wlcptranspiler.transpiler.steps.ITranspilerStep;
 @Service
 public class JavaScriptTranspilerServiceImpl implements TranspilerService {
 	
-	private StringBuilder stringBuilder;
-	private List<ITranspilerStep> transpilerSteps;
-
 	@Override
 	public String transpile(GameDto gameDto) {
 		
-		//Clear the step list
-		transpilerSteps = new ArrayList<ITranspilerStep>();
-		
-		//Create a new string builder
-		stringBuilder = new StringBuilder();
+		//Requests share this service, so nothing can be kept in fields
+		StringBuilder stringBuilder = new StringBuilder();
 		
 		//Setup the transpiler steps
-		setupTranspilerSteps(gameDto);
+		List<ITranspilerStep> transpilerSteps = setupTranspilerSteps(gameDto);
 		
 		//Loop through the steps
 		for(ITranspilerStep step : transpilerSteps) {
@@ -45,7 +39,7 @@ public class JavaScriptTranspilerServiceImpl implements TranspilerService {
 		return stringBuilder.toString();
 	}
 	
-	private void setupTranspilerSteps(GameDto gameDto) {
+	private List<ITranspilerStep> setupTranspilerSteps(GameDto gameDto) {
 		
 		StartState startState = null;
 		List<OutputState> outputStates = new ArrayList<OutputState>();
@@ -58,6 +52,7 @@ public class JavaScriptTranspilerServiceImpl implements TranspilerService {
 			}
 		}
 		
+		List<ITranspilerStep> transpilerSteps = new ArrayList<ITranspilerStep>();
 		transpilerSteps.add(new GenerateStateEnumStep(startState, outputStates));
 		transpilerSteps.add(new GenerateNameSpaceAndVariablesStep(startState));
 		transpilerSteps.add(new GenerateGlobalVariablesStep(startState));
@@ -65,6 +60,7 @@ public class JavaScriptTranspilerServiceImpl implements TranspilerService {
 		transpilerSteps.add(new GenerateStateMachineStep(startState, outputStates));
 		transpilerSteps.add(new GenerateStateMachineFunctionsStep(gameDto, startState, outputStates, gameDto.connections, gameDto.transitions));
 		transpilerSteps.add(new GenerateSetGameVariablesStep());
+		return transpilerSteps;
 	}
 
 }

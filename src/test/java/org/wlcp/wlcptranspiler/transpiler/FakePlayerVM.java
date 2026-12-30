@@ -17,6 +17,7 @@ public class FakePlayerVM {
 	private final ScriptEngine engine = new ScriptEngineManager().getEngineByName("nashorn");
 	/** Picks one of the states a transition offers, or -1 to end the game. */
 	private final ToIntFunction<int[]> choose;
+	private int timeOutState = -1;
 
 	public FakePlayerVM(String game, int team, int player, ToIntFunction<int[]> choose) throws Exception {
 		this.choose = choose;
@@ -42,7 +43,7 @@ public class FakePlayerVM {
 	public void PlaySound(String url) { calls.add("PlaySound " + url); }
 	public void PlayVideo(String url) { calls.add("PlayVideo " + url); }
 	public void Delay(int seconds) { calls.add("Delay " + seconds); }
-	public void Timer(int seconds, int state) { calls.add("Timer " + seconds + " " + state); }
+	public void Timer(int seconds, int state) { calls.add("Timer " + seconds + " " + state); timeOutState = state; }
 
 	public int SingleButtonPress(String[] buttons, int[] states, String[] labels) {
 		calls.add("SingleButtonPress " + sorted(buttons, states) + " " + Arrays.toString(labels));
@@ -76,6 +77,17 @@ public class FakePlayerVM {
 		sorted.sort(null);
 		calls.add("RandomTransition " + sorted);
 		return choose.applyAsInt(states);
+	}
+
+	/** Takes the first match, or the time-out if there is one. The real one waits. */
+	public int VariableCondition(String[] conditions, int[] states) throws ScriptException {
+		calls.add("VariableCondition " + Arrays.toString(conditions) + " " + Arrays.toString(states));
+		for(int i = 0; i < conditions.length; i++) {
+			if(Boolean.TRUE.equals(engine.eval("!!(" + conditions[i] + "\n)"))) {
+				return states[i];
+			}
+		}
+		return timeOutState;
 	}
 
 	public Object getGlobalVariable(String name) throws ScriptException {

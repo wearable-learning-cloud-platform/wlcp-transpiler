@@ -61,13 +61,13 @@ public class NoTransitionType extends TransitionType implements ITransitionType 
 		while (it.hasNext()) {
 			String s = it.next();
 			if(condition) {
-				if(s.contains(scope.split(" ")[0] + " " + scope.split(" ")[1]) && s.contains("Player") && !s.equals(scope)) {
+				if(s.startsWith(scope.split(" ")[0] + " " + scope.split(" ")[1] + " Player ") && !s.equals(scope)) {
 					
 				} else {
 					it.remove();
 				}
 			} else {
-				if(s.contains(scope) && s.contains("Player")) {
+				if(s.startsWith(scope + " Player ")) {
 					
 				} else {
 					it.remove();
